@@ -12,6 +12,7 @@ export default {
         url: "http://127.0.0.1:3000/",
       },
   use: {
+    actionTimeout: 20000,
     baseURL: process.env.HOSTED_URL || "http://127.0.0.1:3000",
     launchOptions: {
       args: [

@@ -59,6 +59,9 @@ test("independent drivers agree on final standings", async ({ browser }) => {
     });
     await expect(p.locator("article")).not.toContainText("DNF");
   }
+  await b.mouse.up();
+  await a.keyboard.up("w");
+  await a.keyboard.up("f");
   const results = (p) => p.locator("article .row span").allTextContents();
   expect(await results(a)).toHaveLength(2);
   expect(await results(a)).toEqual(await results(b));
@@ -72,13 +75,18 @@ test("independent drivers agree on final standings", async ({ browser }) => {
   const name = winner === a ? "Nova" : "Comet";
   const best = (await results(a))[0];
   for (const p of [a, b]) {
+    console.log("Returning to leaderboard", p === a ? "desktop" : "mobile");
     await p.click("#back");
     await p.click("#records");
     await p.waitForSelector("#course");
     await p.selectOption("#sort", { label: "Most wins" });
+    await expect(p.locator("#sort")).toHaveValue("Most wins", {
+      timeout: 15000,
+    });
     await expect(p.locator(".mine")).toContainText(p === a ? "Nova" : "Comet");
   }
   await winner.screenshot({ path: "shots/board.jpg" });
+  console.log("Recovering winner on fresh device");
   await winner.click("[data-tab=Sync]");
   await winner.click("#reveal");
   const key = await winner.inputValue("#myKey");

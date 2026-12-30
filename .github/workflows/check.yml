@@ -16,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: npm
@@ -45,3 +45,23 @@ jobs:
         env:
           DEPLOY_HOOK: ${{ secrets.NODE_DEPLOY_HOOK }}
         run: curl --fail --silent --show-error --proto '=https' -X POST "$DEPLOY_HOOK" --output /dev/null
+  hosted:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+        env:
+          HOSTED_URL: https://vikas-road-rush.vikas-poddar-0987.chatgpt.site
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-race
+          path: shots/

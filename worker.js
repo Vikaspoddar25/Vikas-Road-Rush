@@ -55,7 +55,11 @@ export async function requestRoom(db, m) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (url.pathname === "/sync" && req.method === "POST") {
+    if (
+      url.pathname === "/sync" &&
+      req.method === "POST" &&
+      url.hostname === "127.0.0.1"
+    ) {
       if (
         req.headers.get("origin") !== url.origin ||
         req.headers.get("content-type") !== "application/json" ||

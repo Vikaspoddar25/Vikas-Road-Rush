@@ -7,6 +7,16 @@ test("independent drivers agree on final standings", async ({ browser }) => {
     [b, "Comet"],
   ]) {
     page.on("pageerror", console.error);
+
+    page.on("websocket", (socket) => {
+      console.log(name, socket.url());
+    });
+    if (process.env.HOSTED_URL)
+      page.once("websocket", (socket) =>
+        expect(socket.url()).toEqual(
+          "wss://vikas-road-rush-production.up.railway.app/ws",
+        ),
+      );
     page.on("console", (m) => {
       if (m.type() === "error") console.log(m.text());
     });
@@ -18,6 +28,12 @@ test("independent drivers agree on final standings", async ({ browser }) => {
     await page.selectOption("#quality", "Low");
     await page.click("#apply");
     await page.click("#private");
+  }
+  if (process.env.HOSTED_URL) {
+    const check = await a.request.get(
+      "https://vikas-road-rush-production.up.railway.app/api/health",
+    );
+    expect((await check.json()).ok).toBe(true);
   }
   await a.click("#create");
   await b.fill("#invite", await a.innerText("article strong"));

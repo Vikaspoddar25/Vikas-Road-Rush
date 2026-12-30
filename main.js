@@ -267,7 +267,10 @@ function connect(mode, code, session) {
     ws,
     action = "",
     delay = 0;
-  const http = document.documentElement.dataset.sites;
+  const hosted =
+    location.origin ===
+    "https://vikas-road-rush.vikas-poddar-0987.chatgpt.site";
+  const http = !hosted && document.documentElement.dataset.sites;
   const c = (connection = {
     send(a) {
       if (a) action = a;
@@ -316,9 +319,11 @@ function connect(mode, code, session) {
   function open() {
     if (connection !== c) return;
     ws = new WebSocket(
-      (location.protocol === "https:" ? "wss://" : "ws://") +
-        location.host +
-        "/ws",
+      hosted
+        ? "wss://vikas-road-rush-production.up.railway.app/ws"
+        : (location.protocol === "https:" ? "wss://" : "ws://") +
+            location.host +
+            "/ws",
     );
     ws.onopen = () => ws.send(JSON.stringify(initial));
     ws.onmessage = (e) => receive(JSON.parse(e.data));

@@ -1,0 +1,1 @@
+{"name":"vikas-road-rush","version":"1.0.0","type":"module","scripts":{"build":"node build.js","start":"node server/index.js","test":"node --check server/index.js"},"dependencies":{"ws":"^8.18.3"},"engines":{"node":">=20"}}

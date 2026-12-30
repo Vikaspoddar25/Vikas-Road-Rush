@@ -1,0 +1,41 @@
+import { test, expect } from "@playwright/test";
+test("independent drivers agree on final standings", async ({ browser }) => {
+  const a = await browser.newPage(),
+    b = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  for (const [page, name] of [
+    [a, "Nova"],
+    [b, "Comet"],
+  ]) {
+    page.on("pageerror", console.error);
+    page.on("console", (m) => {
+      if (m.type() === "error") console.log(m.text());
+    });
+    await page.goto("/");
+    await page.waitForSelector("#audio svg");
+    await page.screenshot({ path: "shots/" + name + ".jpg" });
+    await page.click("#settings");
+    await page.fill("#driver", name);
+    await page.selectOption("#quality", "Low");
+    await page.click("#apply");
+    await page.click("#private");
+  }
+  await a.click("#create");
+  await b.fill("#invite", await a.innerText("article strong"));
+  await b.click("#join");
+  await a.click("#start");
+  for (const p of [a, b]) {
+    await p.waitForSelector("canvas");
+    await p.keyboard.down("w");
+  }
+  await a.waitForTimeout(7000);
+  await a.screenshot({ path: "shots/race.jpg" });
+  for (const p of [a, b]) {
+    await expect(p.locator("h2")).toHaveText("Race results", {
+      timeout: 125000,
+    });
+    await expect(p.locator("article")).not.toContainText("DNF");
+  }
+  const results = (p) => p.locator("article .row span").allTextContents();
+  expect(await results(a)).toEqual(await results(b));
+  console.log(await results(a));
+});

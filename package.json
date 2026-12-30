@@ -1,1 +1,35 @@
-{"name":"vikas-road-rush","version":"1.0.0","type":"module","scripts":{"build":"node build.js","start":"node server/index.js","test":"node --check server/index.js"},"dependencies":{"ws":"^8.18.3"},"engines":{"node":">=20"}}
+{
+  "name": "vikas-road-rush",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.js",
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js",
+    "dev": "node server/index.js"
+  },
+  "dependencies": {
+    "@fontsource/anton": "^6.0.1",
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "esbuild": "^0.28.2",
+    "lucide": "^1.97.0",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "description": "A responsive, cinematic 3D browser highway race with **real-time multiplayer rooms** (up to eight racers), steering, nitro, synchronized position updates, finish distance, live standings, and mobile controls. Three.js WebGL frontend + Node WebSocket server.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Vikaspoddar25/Vikas-Road-Rush.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Vikaspoddar25/Vikas-Road-Rush/issues"
+  },
+  "homepage": "https://github.com/Vikaspoddar25/Vikas-Road-Rush#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "prettier": "^3.10.3"
+  }
+}

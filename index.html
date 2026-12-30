@@ -1,18 +1,83 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VIKAS ROAD RUSH</title><style>
-*{box-sizing:border-box}body{margin:0;background:#070a16;color:white;font-family:Arial,sans-serif;overflow:hidden}canvas{display:block}#ui{position:fixed;inset:0;pointer-events:none}#hero{position:absolute;top:22%;left:7%;pointer-events:auto}h1{font-size:clamp(55px,10vw,145px);line-height:.8;margin:25px 0;font-style:italic;letter-spacing:-5px;text-shadow:0 4px 35px black}h1 em{display:block;color:#ff553c}p{color:#c9d0df;max-width:390px;line-height:1.7}.overline{letter-spacing:5px;color:#ffb38d;font-size:12px;font-weight:bold}button{cursor:pointer;border:0;background:#fa4f38;color:white;padding:17px 26px;margin:5px 7px 5px 0;border-radius:6px;letter-spacing:1px;font-weight:bold}button.alt{background:#182238;border:1px solid #8c97ab}.brand{position:absolute;top:28px;left:6%;font-weight:900;letter-spacing:2px}#hud{display:none;position:absolute;inset:0}.stat{background:#0a1426b9;border:1px solid #ffffff33;backdrop-filter:blur(12px);border-radius:10px;padding:16px}.speed{position:absolute;top:80px;left:5%;font-size:35px}.board{position:absolute;top:80px;right:5%;font-size:13px;min-width:180px}.bottom{position:absolute;bottom:30px;left:5%;font-size:13px}.mobile{position:absolute;bottom:35px;right:5%;pointer-events:auto;display:flex;gap:10px}.mobile button{padding:15px;font-size:19px;touch-action:none}.panel{pointer-events:auto;position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#060b17c9;backdrop-filter:blur(14px);padding:20px}.box{background:#121d32;border:1px solid #ffffff3b;border-radius:14px;padding:30px;max-width:440px;width:100%;box-shadow:0 20px 80px #0008}.box h2{font-size:35px;margin:0 0 15px}.box input{width:100%;padding:15px;margin:7px 0 12px;background:#070d1b;color:white;border:1px solid #63728c;border-radius:6px}.box label{font-size:11px;font-weight:bold;letter-spacing:2px}.box .code{font-size:43px;font-weight:900;color:#ff694d;letter-spacing:8px}.player{display:flex;justify-content:space-between;margin:9px 0;padding-bottom:9px;border-bottom:1px solid #ffffff20}.hint{position:absolute;bottom:15px;left:6%;font-size:11px;letter-spacing:2px;color:#bac4d5}#msg{position:absolute;top:20px;left:50%;transform:translateX(-50%);background:#e94a3a;padding:12px 25px;display:none;border-radius:8px}@media(max-width:700px){#hero{top:28%;left:7%}h1{font-size:76px}.brand{font-size:13px}.speed{font-size:21px}.bottom{bottom:115px}.board{min-width:130px}.hint{display:none}}</style></head><body><div id="ui"><div class="brand">VIKAS <span style="color:#ff5c46">ROAD RUSH</span> &nbsp; ◉ LIVE MULTIPLAYER</div><div id="hero"><div class="overline">THE HIGHWAY IS YOURS</div><h1>ROAD <em>RUSH.</em></h1><p>Next-gen 3D highway racing. Hit the nitro, dodge traffic and challenge friends in real-time private rooms.</p><button id="create">⚡ CREATE RACE</button><button id="join" class="alt">JOIN FRIENDS →</button><p class="overline" style="margin-top:40px">CINEMATIC 3D &nbsp; / &nbsp; UP TO 8 RACERS &nbsp; / &nbsp; NO DOWNLOAD</p></div><div id="hud"><div class="stat speed"><b id="speed">0</b> <small>KM/H</small><div style="font-size:12px;margin-top:6px"><span id="meters">0</span> / 2800 METRES</div><div style="font-size:12px;margin-top:6px">NITRO <span id="nitro">100</span>%</div></div><div class="stat board"><div style="color:#ffab87;margin-bottom:10px">LIVE STANDINGS</div><div id="standing"></div></div><div class="bottom">W / ↑ ACCELERATE &nbsp; A / D STEER &nbsp; S BRAKE &nbsp; SPACE NITRO</div><div class="mobile"><button data-control="left">◀</button><button data-control="right">▶</button><button data-control="gas">▲</button><button data-control="boost">⚡</button></div></div><div class="hint">VIKAS ROAD RUSH © 2026 • HIGHWAY EDITION</div><div id="panel"><div class="box" id="box"></div></div><div id="msg"></div></div>
-<script type="module">
-import * as THREE from 'https://esm.sh/three@0.182.0';
-const $=id=>document.getElementById(id);let ws,id='',room='',host='',players=[],phase='menu',speed=0,meters=0,nitro=100,lateral=0,last=0,seed=19;let keys=new Set();const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};const safe=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');function notify(s){$('msg').textContent=s;$('msg').style.display='block';setTimeout(()=>$('msg').style.display='none',3500)}
-function panel(html){$('box').innerHTML=html;$('panel').style.display='flex'}function hide(){$('panel').style.display='none'}function form(join){panel('<h2>'+(join?'JOIN A RACE':'CREATE A RACE')+'</h2><p>Challenge friends across any device. Every room has a six-character invite code.</p><label>RACER NAME</label><input id="name" maxlength="18" placeholder="Your name" value="'+safe(localStorage.getItem('road-rush-name')||'')+'">'+(join?'<label>ROOM CODE</label><input id="code" maxlength="6" placeholder="ABC123">':'')+'<button id="go">'+(join?'JOIN NOW':'CREATE ROOM')+'</button><button class="alt" id="cancel">CANCEL</button>');$('cancel').onclick=hide;$('go').onclick=()=>connect(join?$('code').value:'')}
-$('create').onclick=()=>form(false);$('join').onclick=()=>form(true);function connect(code){const name=$('name').value.trim()||'Racer';localStorage.setItem('road-rush-name',name);ws?.close();ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onopen=()=>ws.send(JSON.stringify({type:'join',name,code}));ws.onmessage=e=>{const msg=JSON.parse(e.data);if(msg.type==='error'){notify(msg.message);return}if(msg.type==='welcome'){id=msg.id;room=msg.code;return}if(msg.type==='snapshot'){players=msg.players;host=msg.host;room=msg.code;if(msg.phase==='lobby'){phase='lobby';lobby()}else if(msg.phase==='race'||msg.phase==='finished'){if(phase!=='race'&&phase!=='finished')startRace();phase=msg.phase;const me=players.find(p=>p.id===id);if(me){speed=me.speed;meters=me.meters;nitro=me.nitro;lateral=me.x}updateHUD();if(msg.phase==='finished')results()}}};ws.onclose=()=>{if(phase==='race'||phase==='lobby'){phase='menu';$('hero').style.display='block';$('hud').style.display='none';hide();notify('Server connection closed')}};ws.onerror=()=>notify('Could not reach multiplayer server')}
-function lobby(){panel('<div class="overline">MULTIPLAYER ROOM</div><h2>RACE LOBBY</h2><p>Send this code to your friends.</p><div class="code">'+safe(room)+'</div><button class="alt" id="copy">COPY INVITE LINK</button><div id="roster">'+players.map(p=>'<div class="player"><span>'+safe(p.name)+'</span><b>'+(p.id===host?'HOST':'READY')+'</b></div>').join('')+'</div><p>'+players.length+'/8 racers ready</p>'+(host===id?'<button id="start">⚡ START RACE</button>':'<p>Waiting for the host…</p>'));$('copy').onclick=()=>navigator.clipboard?.writeText(location.origin+'/?room='+room).then(()=>notify('Invite link copied'));if($('start'))$('start').onclick=()=>ws.send(JSON.stringify({type:'start'}))}
-function startRace(){hide();$('hero').style.display='none';$('hud').style.display='block';phase='race'}
-function updateHUD(){$('speed').textContent=Math.round(speed);$('meters').textContent=Math.round(meters);$('nitro').textContent=Math.round(nitro);$('standing').innerHTML=[...players].sort((a,b)=>b.meters-a.meters).map((p,i)=>'<div class="player"><span>'+(i+1)+'. '+safe(p.name)+'</span><b>'+Math.round(p.meters)+'m</b></div>').join('')}
-let resultsShown=false;function results(){if(resultsShown)return;resultsShown=true;panel('<h2>FINISH LINE 🏆</h2>'+[...players].sort((a,b)=>b.meters-a.meters).map((p,i)=>'<div class="player"><span>#'+(i+1)+' '+safe(p.name)+'</span><b>'+Math.round(p.meters)+' m</b></div>').join('')+'<button id="again">RACE AGAIN</button><button id="exit" class="alt">EXIT</button>');$('again').onclick=()=>{if(host===id){resultsShown=false;ws.send(JSON.stringify({type:'restart'}))}else notify('Waiting for host')};$('exit').onclick=()=>{ws.close();location.href='/'}}
-window.addEventListener('keydown',e=>{if([' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))e.preventDefault();keys.add(e.key.toLowerCase())});window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));window.addEventListener('blur',()=>keys.clear());document.querySelectorAll('[data-control]').forEach(el=>{const k=el.dataset.control;el.addEventListener('pointerdown',e=>{e.preventDefault();keys.add(k);el.setPointerCapture(e.pointerId)});el.addEventListener('pointerup',()=>keys.delete(k));el.addEventListener('pointercancel',()=>keys.delete(k))});
-const scene=new THREE.Scene();scene.background=new THREE.Color(0x081325);scene.fog=new THREE.FogExp2(0x15263c,.012);const camera=new THREE.PerspectiveCamera(67,innerWidth/innerHeight,.1,600);camera.position.set(2,7,16);const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.3;document.body.insertBefore(renderer.domElement,$('ui'));scene.add(new THREE.HemisphereLight(0xacc7ff,0x17232d,2.6));const sun=new THREE.DirectionalLight(0xffac79,3);sun.position.set(-50,80,-90);scene.add(sun);
-function mat(c,metal=0){return new THREE.MeshStandardMaterial({color:c,metalness:metal,roughness:.46})}function block(w,h,d,m,x,y,z){const a=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);a.position.set(x,y,z);scene.add(a);return a}const asphalt=mat(0x202834),verge=mat(0x092027),white=new THREE.MeshBasicMaterial({color:0xf4e5d2});block(500,.05,700,verge,0,-.2,-235);block(24,.06,700,asphalt,0,-.12,-235);const moving=[];for(const x of [-8,-4,4,8])for(let i=0;i<45;i++)moving.push({a:block(.12,.01,3,white,x,-.07,i*14-550),period:630});for(const s of [-1,1]){block(.22,.4,700,mat(0xbfc5c7,.4),s*12.4,.05,-235);for(let i=0;i<38;i++){let z=12-i*19;moving.push({a:block(.2,10,.2,mat(0x53647c),s*15,5,z),period:722},{a:block(2,.2,.3,new THREE.MeshBasicMaterial({color:0xffdfa0}),s*13.9,10,z),period:722})}}
-for(let i=0;i<140;i++){const side=rand()<.5?-1:1,x=side*(27+rand()*115),z=-rand()*610,h=5+rand()*65;moving.push({a:block(6+rand()*13,h,8+rand()*15,mat([0x1d3040,0x132434,0x374357][Math.floor(rand()*3)]),x,h/2,z),period:640})}const sunball=new THREE.Mesh(new THREE.SphereGeometry(34,40,24),new THREE.MeshBasicMaterial({color:0xff8467,fog:false}));sunball.position.set(-80,30,-380);scene.add(sunball);
-function car(color){let group=new THREE.Group(),paint=mat(color,.65),black=mat(0x070e1d,.2),glass=mat(0x0b2339,.4);function part(w,h,d,m,x,y,z){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);group.add(mesh)}part(2.1,.7,4.2,paint,0,.72,0);part(1.75,.65,2.1,paint,0,1.36,-.3);part(1.5,.4,1,glass,0,1.52,-1);part(1.5,.4,.7,glass,0,1.52,.65);for(const x of [-1,1])for(const z of [-1.3,1.3]){const tire=new THREE.Mesh(new THREE.CylinderGeometry(.48,.48,.3,14),black);tire.rotation.z=Math.PI/2;tire.position.set(x*1.04,.5,z);group.add(tire)}for(const x of [-.7,.7]){part(.46,.16,.08,new THREE.MeshBasicMaterial({color:0xff293c}),x,.7,2.1);part(.4,.16,.08,new THREE.MeshBasicMaterial({color:0xe6ffff}),x,.7,-2.13)}scene.add(group);return group}const myCar=car(0xff563a);myCar.position.z=5;const opponents=new Map(),traffic=[];for(let i=0;i<21;i++){const o=car([0xeeeeee,0x2adfff,0xeabc4a,0x9a9fb5][Math.floor(rand()*4)]);o.position.set((Math.round(rand()*4)-2)*4,0,-i*28-36);traffic.push(o)}const palette={crimson:0xff563a,cyan:0x2adfff,gold:0xffce44,purple:0xb079ff};
-let prior=performance.now(),sent=0;function draw(t){requestAnimationFrame(draw);const dt=Math.min(.06,(t-prior)/1000);prior=t;const racing=phase==='race',direction=(keys.has('a')||keys.has('arrowleft')||keys.has('left')?-1:0)+(keys.has('d')||keys.has('arrowright')||keys.has('right')?1:0);if(racing&&ws?.readyState===1&&t-sent>55){ws.send(JSON.stringify({type:'input',controls:{steer:direction,throttle:keys.has('w')||keys.has('arrowup')||keys.has('gas'),brake:keys.has('s')||keys.has('arrowdown'),boost:keys.has(' ')||keys.has('shift')||keys.has('boost')}}));sent=t}const move=(racing?Math.max(25,speed)*.55:35)*dt;for(const p of moving){p.a.position.z+=move;if(p.a.position.z>38)p.a.position.z-=p.period}myCar.position.x=THREE.MathUtils.damp(myCar.position.x,racing?lateral:3.8,6,dt);myCar.rotation.z=THREE.MathUtils.damp(myCar.rotation.z,-direction*.08,5,dt);for(const p of players.filter(p=>p.id!==id)){if(!opponents.has(p.id))opponents.set(p.id,car(palette[p.car]||0x99aaff));const a=opponents.get(p.id);a.visible=racing;a.position.x=THREE.MathUtils.damp(a.position.x,p.x,5,dt);a.position.z=5+THREE.MathUtils.clamp((meters-p.meters)*.1,-95,13)}for(const [key,a]of opponents)if(!players.some(p=>p.id===key)){scene.remove(a);opponents.delete(key)}for(const o of traffic){o.position.z+=move*.84+dt*2;if(o.position.z>22){o.position.z=-590-rand()*80;o.position.x=(Math.round(rand()*4)-2)*4}}camera.position.x=THREE.MathUtils.damp(camera.position.x,racing?myCar.position.x*.45:3.3,3,dt);camera.position.y=THREE.MathUtils.damp(camera.position.y,racing?6:8,3,dt);camera.position.z=THREE.MathUtils.damp(camera.position.z,racing?14:17,3,dt);camera.lookAt(racing?myCar.position.x*.5:0,1,-30);renderer.render(scene,camera)}requestAnimationFrame(draw);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});const invite=new URLSearchParams(location.search).get('room');if(invite){form(true);$('code').value=invite.slice(0,6).toUpperCase()}
-</script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>VIKAS ROAD RUSH</title>
+    <link rel="stylesheet" href="/main.css" />
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <div id="home">
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 66 40" width="58" fill="#ff6019">
+            <path d="M0 2h14l10 21L42 2h14L24 39zM33 39 61 2h5L41 39z" /></svg
+          >VIKAS
+        </div>
+        <nav>
+          <button class="active" id="play">
+            <i data-lucide="gamepad-2"></i>Play</button
+          ><button id="garage"><i data-lucide="car-front"></i>Garage</button
+          ><button id="records"><i data-lucide="trophy"></i>Records</button>
+        </nav>
+        <div class="tools">
+          <button id="audio" aria-label="Toggle sound"></button
+          ><button id="settings" aria-label="Settings">
+            <i data-lucide="settings"></i>
+          </button>
+        </div>
+      </header>
+      <main>
+        <h1 aria-label="Road Rush">ROAD<br /><span>RUSH</span></h1>
+        <div class="choices">
+          <button class="primary" id="quick">
+            <i data-lucide="flag-triangle-right"></i>Quick Race <b>❯❯</b>
+          </button>
+          <button id="private"><i data-lucide="users"></i>Private Lobby</button>
+          <button id="solo"><i data-lucide="timer"></i>Solo Run</button>
+        </div>
+      </main>
+      <footer>
+        <button id="controls"><i data-lucide="keyboard"></i> Controls</button>
+        <div class="track">
+          <button id="prev" aria-label="Previous track">
+            <i data-lucide="chevron-left"></i></button
+          ><button id="track"></button
+          ><button id="next" aria-label="Next track">
+            <i data-lucide="chevron-right"></i>
+          </button>
+        </div>
+      </footer>
+    </div>
+    <section id="game" hidden>
+      <div id="world"></div>
+      <div id="hud">
+        <div id="rank"></div>
+        <div id="distance"></div>
+        <button id="exit" aria-label="Exit race">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div id="count" role="status"></div>
+      <div id="dial">
+        <strong id="speed"></strong> KM/H
+        <div id="charge"></div>
+        NITRO
+      </div>
+      <div id="touch">
+        <button data-key="4">◀</button><button data-key="8">▶</button
+        ><button data-key="16">N₂O</button><button data-key="2">Brake</button
+        ><button data-key="1">Gas</button>
+      </div>
+    </section>
+    <dialog>
+      <button id="close" aria-label="Close"><i data-lucide="x"></i></button>
+      <article></article>
+    </dialog>
+    <div id="notice" role="alert"></div>
+  </body>
+</html>

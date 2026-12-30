@@ -1,26 +1,19 @@
 # VIKAS ROAD RUSH
 
-A responsive, cinematic 3D browser highway race with **real-time multiplayer rooms** (up to eight racers), steering, nitro, synchronized position updates, finish distance, live standings, and mobile controls. Three.js WebGL frontend + Node WebSocket server.
+Run with Node 24, npm ci, npm run build and npm start. Visit http://localhost:3000 with WebGL 2 enabled. Open a private lobby, enter its code on a second device and have the host start. Quick Race groups drivers by track. A solo run uses the same rules. Records and preferences stay on this device.
 
-## Run
+Use WASD or arrows, Space or Shift for nitro, and Esc to leave. Hold the on-screen buttons on mobile. Reduced motion disables camera shake, streaks and speed zoom. The adaptive resolution controller targets 60 fps. Actual frame rate depends on the device.
 
-```bash
-npm install
-npm run build
-npm start
-```
-Open http://localhost:3000. Race with two browsers using the shared six-character room code.
+## Multiplayer
 
-## Publish
+The Node server runs 20 snapshots per second and integrates in steps of up to 25 ms. Clients submit a five-bit control mask. The server decides movement, traffic and player collisions, countdowns, results and unanimous rematches. Inputs expire after one second. A tab-scoped bearer token allows reconnect for 25 seconds. The two-minute limit marks incomplete runs DNF.
 
-Deploy this as a **Node Web Service**, not a static site. Build command: `npm install && npm run build`. Start command: `npm start`. The host must support persistent WebSocket connections at `/ws` and must supply `PORT`; HTTPS hosts need WSS. You can check `/api/health`.
+Run npm test for simulation, SQLite adapter and real-time two-client WebSocket tests. Run npx playwright install chromium then npx playwright test for desktop and mobile browser contexts. The GitHub workflow runs both suites and uploads screenshots.
 
-GitHub Pages alone cannot run the multiplayer backend. ChatGPT Sites require external WebSocket hosting unless the site runtime itself supports a persistent Node server.
+## Hosting
 
-## Controls
+Use the included Dockerfile for a single persistent Node service with TLS termination, forwarded original Host, WebSocket upgrade at /ws and GET /api/health. Set PORT as needed. Rooms live in memory and reset on restart. Do not scale across independent processes without shared room ownership. Apply edge rate limits before opening public access. To activate Actions deployment configure the production secret NODE_DEPLOY_HOOK with an HTTPS deployment hook for this repository and set the repository variable NODE_DEPLOY_ENABLED to true. Verify the resulting rollout at the host.
 
-W/Up accelerate; A/D or arrows steer; S/Down brake; Space/Shift nitro. Mobile has touch buttons.
+ChatGPT Sites runs a separate Cloudflare Worker build, embedding assets and using the D1 DB binding and drizzle migration. This version uses same-origin HTTP polling with optimistic concurrency and the same authoritative race module. It has higher potential input latency and database cost than the Node version. These deployments do not share rooms. D1 stores temporary room and reconnect data. Expired rows are pruned on room creation. No third-party analytics.
 
-## Scope
-
-This is a browser racing MVP, not AAA photorealistic production. It uses stylized procedural 3D graphics, server-authoritative speed and distance, in-memory rooms, and a 2.8 km race. Traffic is visual scenery and currently has no authoritative collision penalties. Add anti-cheat, persistent matchmaking, physics, sounds, road hazards and richer GLTF vehicle assets for a commercial release.
+Artwork generated for this project. Models, environment, engine synthesis and effects are procedural. Fontsource Anton and Barlow Condensed use the SIL Open Font License.

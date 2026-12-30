@@ -1,16 +1,38 @@
-name: Check source
+name: Race CI and deployment
 on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - run: npm install
-      - run: npm test
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run build
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-checks
+          path: shots/
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && vars.NODE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Trigger production build
+        env:
+          DEPLOY_HOOK: ${{ secrets.NODE_DEPLOY_HOOK }}
+        run: curl --fail --silent --show-error --proto '=https' -X POST "$DEPLOY_HOOK" --output /dev/null

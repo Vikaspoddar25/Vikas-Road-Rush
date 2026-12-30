@@ -1,1 +1,142 @@
-import http from 'node:http';import{readFile}from'node:fs/promises';import{fileURLToPath}from'node:url';import path from'node:path';import{WebSocketServer,WebSocket}from'ws';const port=Number(process.env.PORT||3000);const dir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../dist');const rooms=new Map();let nextId=0;function send(ws,data){if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data))}function broadcast(room,msg){for(const p of room.players.values())send(p.ws,msg)}function snapshot(r){return{type:'snapshot',code:r.code,phase:r.phase,host:r.host,players:[...r.players.values()].map(p=>({id:p.id,name:p.name,car:p.car,x:p.x,speed:p.speed,meters:p.meters,nitro:p.nitro,finished:p.finished}))}}function code(){const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';return Array.from({length:6},()=>alphabet[Math.floor(Math.random()*alphabet.length)]).join('')}const server=http.createServer(async(req,res)=>{if(req.url==='/api/health'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,rooms:rooms.size}));return}if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return}let name;try{name=decodeURIComponent(new URL(req.url,'http://localhost').pathname)}catch{res.writeHead(400).end();return}let file=path.resolve(dir,'.'+name);if(!file.startsWith(dir+path.sep)&&file!==dir){res.writeHead(403).end();return}if(name==='/')file=path.join(dir,'index.html');try{const data=await readFile(file);res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':'text/javascript'});res.end(req.method==='HEAD'?undefined:data)}catch{res.writeHead(404).end()}});const wss=new WebSocketServer({server,path:'/ws',maxPayload:4096});function leave(ws){const user=ws.user;if(!user)return;ws.user=null;const r=rooms.get(user.room);if(!r)return;r.players.delete(user.id);if(!r.players.size){rooms.delete(r.code);return}if(r.host===user.id)r.host=r.players.keys().next().value;broadcast(r,snapshot(r))}wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(String(raw))}catch{return}if(m.type==='join'){if(ws.user)return;const wanted=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);let room;if(wanted){room=rooms.get(wanted);if(!room)return send(ws,{type:'error',message:'Room not found'});}else{let c;do{c=code()}while(rooms.has(c));room={code:c,host:null,phase:'lobby',players:new Map()};rooms.set(c,room)}if(room.phase!=='lobby')return send(ws,{type:'error',message:'Race is already underway'});if(room.players.size>=8)return send(ws,{type:'error',message:'Room is full'});const id=String(++nextId)+'-'+Math.random().toString(36).slice(2,6);const p={ws,id,name:String(m.name||'Racer').replace(/[^a-zA-Z0-9 _-]/g,'').slice(0,18)||'Racer',car:['crimson','cyan','gold','purple'][room.players.size%4],x:0,speed:0,meters:0,nitro:100,finished:false,controls:{},lastInput:Date.now()};room.players.set(id,p);room.host??=id;ws.user={id,room:room.code};send(ws,{type:'welcome',id,code:room.code});broadcast(room,snapshot(room));return}if(!ws.user)return;const r=rooms.get(ws.user.room),p=r?.players.get(ws.user.id);if(!p)return;if(m.type==='start'&&r.host===p.id&&r.phase==='lobby'){r.phase='race';for(const q of r.players.values()){q.x=0;q.speed=0;q.meters=0;q.nitro=100;q.finished=false}broadcast(r,snapshot(r))}else if(m.type==='restart'&&r.host===p.id){r.phase='lobby';broadcast(r,snapshot(r))}else if(m.type==='input'&&r.phase==='race'){const c=m.controls||{};p.controls={steer:Math.max(-1,Math.min(1,Number(c.steer)||0)),throttle:!!c.throttle,brake:!!c.brake,boost:!!c.boost};p.lastInput=Date.now()}});ws.on('close',()=>leave(ws));ws.on('error',()=>leave(ws))});setInterval(()=>{for(const r of rooms.values()){if(r.phase!=='race')continue;for(const p of r.players.values()){if(p.finished)continue;const c=Date.now()-p.lastInput>1500?{}:p.controls;const boost=c.boost&&p.nitro>0&&p.speed>20;p.speed=Math.max(0,Math.min(boost?255:195,p.speed+((c.throttle?30:-19)-(c.brake?72:0)+(boost?45:0))*.05));p.nitro=Math.min(100,Math.max(0,p.nitro+(boost?-1.5:.25)));p.x=Math.max(-9.8,Math.min(9.8,p.x+(c.steer||0)*(4+p.speed/90)*.05));p.meters+=p.speed/3.6*.05;if(p.meters>=2800){p.meters=2800;p.speed=0;p.finished=true}}if([...r.players.values()].every(p=>p.finished))r.phase='finished';broadcast(r,snapshot(r))}},50);server.listen(port,'0.0.0.0',()=>console.log('Road Rush on port '+port));
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { WebSocketServer } from "ws";
+import { room, join, act, advance, view } from "../race.js";
+const rooms = new Map(),
+  sockets = new Map();
+const server = http.createServer(async (req, res) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  const path = req.url.split("?")[0];
+  if (path === "/api/health")
+    return res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ ok: true, rooms: rooms.size }));
+  const file = path === "/" ? "index.html" : path.slice(1);
+  if (!/^[\w.-]+\.(js|css|html|webp|woff2)$/.test(file))
+    return res.writeHead(404).end();
+  try {
+    const data = await readFile("dist/client/" + file);
+    res
+      .writeHead(200, {
+        "Content-Type": {
+          js: "text/javascript",
+          css: "text/css",
+          html: "text/html",
+          webp: "image/webp",
+          woff2: "font/woff2",
+        }[file.split(".").pop()],
+      })
+      .end(data);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+const wss = new WebSocketServer({ noServer: true, maxPayload: 768 });
+server.on("upgrade", (req, s, h) => {
+  if (
+    req.url != "/ws" ||
+    wss.clients.size >= 800 ||
+    ![
+      "https://" + req.headers.host,
+      "http://" + req.headers.host,
+      process.env.SITE_ORIGIN || "-",
+    ].includes(req.headers.origin)
+  )
+    return s.destroy();
+  wss.handleUpgrade(req, s, h, (ws) => wss.emit("connection", ws));
+});
+wss.on("connection", (ws) => {
+  let r,
+    token,
+    count = 0,
+    last = Date.now(),
+    seen = last;
+  const timer = setInterval(() => {
+    if (Date.now() - seen > 8000) ws.terminate();
+  }, 3000);
+  ws.on("error", () => ws.terminate());
+  ws.on("close", () => {
+    clearInterval(timer);
+    if (sockets.get(token) === ws) sockets.delete(token);
+  });
+  ws.on("message", (raw) => {
+    const now = (seen = Date.now());
+    if (now - last > 1000) {
+      last = now;
+      count = 0;
+    }
+    if (++count > 60) return ws.close(1008);
+    try {
+      const m = JSON.parse(raw);
+      if (!r) {
+        if (m.action === "resume") {
+          r = rooms.get(m.code);
+          token = m.token;
+          if (!r?.players.some((p) => p.token === token)) throw Error();
+        } else {
+          if (
+            !["quick", "private", "join", "solo"].includes(m.mode) ||
+            ![0, 1, 2].includes(m.track)
+          )
+            throw Error();
+          r =
+            m.mode === "join"
+              ? rooms.get(m.code)
+              : m.mode === "quick"
+                ? [...rooms.values()].find(
+                    (a) =>
+                      a.mode === "quick" &&
+                      a.phase === "waiting" &&
+                      a.track === m.track,
+                  )
+                : null;
+          if (!r) {
+            if (m.mode === "join" || rooms.size >= 300) throw Error();
+            r = room(m.mode, m.track, now);
+            do {
+              r.code = crypto.randomUUID().slice(0, 6).toUpperCase();
+            } while (rooms.has(r.code));
+            rooms.set(r.code, r);
+          }
+          token = crypto.randomUUID();
+          join(r, token, m.name, m.car, now);
+        }
+        sockets.get(token)?.terminate();
+        sockets.set(token, ws);
+        ws.send(JSON.stringify({ token, code: r.code }));
+      }
+      if (sockets.get(token) !== ws) return;
+      act(r, token, m, now);
+      if (m.action === "leave") ws.close();
+    } catch {
+      ws.send(
+        JSON.stringify({
+          error: "Invalid request, full lobby or expired code",
+        }),
+      );
+      ws.close(1008);
+    }
+  });
+});
+setInterval(() => {
+  const now = Date.now();
+  for (const [code, r] of rooms) {
+    advance(r, now);
+    if (!r.players.length) rooms.delete(code);
+    for (const p of r.players) {
+      const ws = sockets.get(p.token);
+      if (ws?.readyState === 1 && ws.bufferedAmount < 16384)
+        ws.send(JSON.stringify(view(r, p.token, now)));
+    }
+  }
+}, 50);
+server.listen(
+  Number(
+    process.argv.includes("--port")
+      ? process.argv[process.argv.indexOf("--port") + 1]
+      : process.env.PORT || 3000,
+  ),
+  process.argv.includes("--host")
+    ? process.argv[process.argv.indexOf("--host") + 1]
+    : "0.0.0.0",
+);

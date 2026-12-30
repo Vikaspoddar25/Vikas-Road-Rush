@@ -1,3 +1,21 @@
+import { profiles, identity } from "./profiles.js";
+import { chownSync } from "node:fs";
+const mount = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.RUSH_DATA;
+if (process.getuid?.() === 0 && mount) {
+  chownSync(mount, 1000, 1000);
+  process.setgroups([]);
+  process.setgid(1000);
+  process.setuid(1000);
+}
+const store = profiles();
+const owners = new WeakMap(),
+  recorded = new WeakMap();
+function record(r, p) {
+  const id = owners.get(p);
+  if (!id || !r.field || recorded.get(p) === r.round) return;
+  store.record(id, r.event + "-" + r.round, r, p, p.place);
+  recorded.set(p, r.round);
+}
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { WebSocketServer } from "ws";
@@ -10,7 +28,7 @@ const server = http.createServer(async (req, res) => {
   if (path === "/api/health")
     return res
       .writeHead(200, { "Content-Type": "application/json" })
-      .end(JSON.stringify({ ok: true, rooms: rooms.size }));
+      .end(JSON.stringify({ ok: true, rooms: rooms.size, profiles: true }));
   const file = path === "/" ? "index.html" : path.slice(1);
   if (!/^[\w.-]+\.(js|css|html|webp|woff2)$/.test(file))
     return res.writeHead(404).end();
@@ -69,6 +87,18 @@ wss.on("connection", (ws) => {
     try {
       const m = JSON.parse(raw);
       if (!r) {
+        if (["profile", "save", "erase"].includes(m.action)) {
+          if (
+            m.action === "erase" &&
+            [...rooms.values()].some((room) =>
+              room.players.some((p) => owners.get(p) === identity(m.key)),
+            )
+          )
+            throw Error("Leave the race first");
+          ws.send(JSON.stringify(store.read(m)));
+          ws.close();
+          return;
+        }
         if (m.action === "resume") {
           r = rooms.get(m.code);
           token = m.token;
@@ -96,16 +126,27 @@ wss.on("connection", (ws) => {
             do {
               r.code = crypto.randomUUID().slice(0, 6).toUpperCase();
             } while (rooms.has(r.code));
+            r.event = crypto.randomUUID();
             rooms.set(r.code, r);
           }
           token = crypto.randomUUID();
+          const id = m.key === undefined ? null : identity(m.key);
+          if (id && r.players.some((p) => owners.get(p) === id))
+            throw Error("Duplicate profile");
           join(r, token, m.name, m.car, now);
+          if (id) {
+            store.save(id, m.name);
+            owners.set(r.players.at(-1), id);
+          }
         }
         sockets.get(token)?.terminate();
         sockets.set(token, ws);
         ws.send(JSON.stringify({ token, code: r.code }));
       }
       if (sockets.get(token) !== ws) return;
+      const player = r.players.find((p) => p.token === token);
+      if (player && m.action === "leave" && r.phase === "race")
+        record(r, player);
       act(r, token, m, now);
       if (m.action === "leave") ws.close();
     } catch {
@@ -121,7 +162,16 @@ wss.on("connection", (ws) => {
 setInterval(() => {
   const now = Date.now();
   for (const [code, r] of rooms) {
+    const before = r.players;
     advance(r, now);
+    for (const p of before)
+      if (p.finish || r.phase === "results" || !r.players.includes(p)) {
+        try {
+          record(r, p);
+        } catch (error) {
+          console.error("Could not save race", error.message);
+        }
+      }
     if (!r.players.length) rooms.delete(code);
     for (const p of r.players) {
       const ws = sockets.get(p.token);

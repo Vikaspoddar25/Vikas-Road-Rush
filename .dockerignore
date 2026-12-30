@@ -4,3 +4,4 @@ dist
 .env
 shots
 test-results
+data

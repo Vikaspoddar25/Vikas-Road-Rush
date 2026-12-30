@@ -1,7 +1,7 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { traffic } from "./race.js";
+import { traffic, bend } from "./race.js";
 const paint = ["#ff5906", "#01c6fc", "#923fff"];
 let blur,
   renderer,
@@ -38,7 +38,9 @@ const metal = (color, metalness = 0.15, roughness = 0.45) =>
 function box(g, m, x, y, z, w, h, d, r = 0) {
   return mesh(
     g,
-    r ? new RoundedBoxGeometry(w, h, d, 2, r) : new T.BoxGeometry(w, h, d),
+    r
+      ? new RoundedBoxGeometry(w, h, d, 2, r)
+      : new T.BoxGeometry(w, h, d, 1, 1, Math.ceil(d / 5)),
     m,
     x,
     y,
@@ -265,7 +267,7 @@ function init(r, cfg) {
   asphalt.anisotropy = 4;
   const road = mesh(
     scene,
-    new T.PlaneGeometry(17, 400),
+    new T.PlaneGeometry(17, 400, 1, 120),
     new T.MeshStandardMaterial({
       map: asphalt,
       roughness: desert ? 0.82 : 0.33,
@@ -366,6 +368,36 @@ function init(r, cfg) {
     }
   }
   batch(block);
+  // Displace every road and scenery vertex by the same world-space centreline.
+  const phase = { value: 0 };
+  for (const o of [road, ...block.children]) {
+    o.material.onBeforeCompile = (shader) => {
+      shader.uniforms.roadPhase = phase;
+      shader.vertexShader =
+        "uniform float roadPhase;\n" +
+        shader.vertexShader.replace(
+          "#include <project_vertex>",
+          `
+        float roadZ=(modelMatrix*vec4(transformed,1.)).z;
+        transformed.x+=18.*(sin(roadPhase-roadZ*.014)-sin(roadPhase));
+        #include <project_vertex>
+      `,
+        );
+    };
+  }
+  const rounds = Array.from({ length: 20 }, () => {
+    const bolt = box(scene, basic(0x54ffff), 0, 0, 0, 0.14, 0.14, 2.5);
+    const burst = mesh(
+      scene,
+      new T.IcosahedronGeometry(1, 1),
+      new T.MeshBasicMaterial({
+        color: 0xffab26,
+        wireframe: true,
+        transparent: true,
+      }),
+    );
+    return { bolt, burst };
+  });
   const segments = Array.from({ length: 5 }, () => {
     const o = block.clone();
     scene.add(o);
@@ -456,9 +488,30 @@ function init(r, cfg) {
     const t = Math.max(0, snapshot.time + ahead);
     distance += (driver.d + driver.v * ahead - distance) * k;
     viewX += (driver.x - viewX) * k;
+    phase.value = distance * 0.014 + track * 2;
+    const shift = (d) => 18 * (bend(d, track) - bend(distance, track));
+    const angle = (d) => -Math.atan(0.252 * Math.cos(d * 0.014 + track * 2));
+    rounds.forEach(({ bolt, burst }, i) => {
+      const shot = snapshot.shots?.[i],
+        b = snapshot.bursts?.[i];
+      bolt.visible = !!shot;
+      burst.visible = !!b;
+      if (shot) {
+        const d = shot.d + ahead * (shot.rocket ? 146 : 198);
+        bolt.position.set(shot.x + shift(d), 0.87, distance - d);
+        bolt.rotation.y = angle(d);
+        bolt.material.color.set(shot.rocket ? 0xff6011 : 0x45ffff);
+        bolt.scale.setScalar(shot.rocket ? 1.7 : 1);
+      }
+      if (b) {
+        burst.position.set(b.x + shift(b.d), 0.8, distance - b.d);
+        burst.scale.setScalar(Math.max(0.2, 2.4 - 5 * (b.end - t)));
+        burst.material.opacity = Math.max(0, (b.end - t) * 2.6);
+      }
+    });
     asphalt.offset.y = distance / 20;
     segments.forEach((g, i) => (g.position.z = (distance % 96) + 12 - i * 96));
-    finish.position.z = distance - 2800;
+    finish.position.set(shift(2800), 0, distance - 2800);
     cars.forEach((o) => (o.visible = false));
     for (const p of snapshot.players) {
       let o = cars.get(p.id);
@@ -470,9 +523,10 @@ function init(r, cfg) {
       o.visible = true;
       if (p === driver) {
         o.position.set(viewX, 0, 0);
-        o.rotation.y = (viewX - p.x) * 0.12;
+        o.rotation.y = angle(distance) + (viewX - p.x) * 0.12;
       } else {
-        o.position.x += (p.x - o.position.x) * k;
+        o.position.x = p.x + shift(p.d + p.v * ahead);
+        o.rotation.y = angle(p.d);
         o.position.z = distance - p.d - p.v * ahead;
       }
       for (const child of o.children)
@@ -484,10 +538,12 @@ function init(r, cfg) {
     let used = 0;
     for (const c of traffic(t)) {
       const z = distance - c.d;
+      if (snapshot.cleared?.includes(c.id)) continue;
       if (z > 12 || z < -220 || used >= fleet.length) continue;
       const o = fleet[used++];
       o.visible = true;
-      o.position.set(c.x, 0, z);
+      o.position.set(c.x + shift(c.d), 0, z);
+      o.rotation.y = angle(c.d);
     }
     while (used < fleet.length) fleet[used++].visible = false;
     flash.position.set(viewX, 0.72, 2.55);
@@ -497,7 +553,7 @@ function init(r, cfg) {
     streaks.position.z = (t * 45) % 5;
     const shake = !cfg.reduced && driver.hit > t ? Math.sin(t * 70) * 0.09 : 0;
     camera.position.set(
-      viewX * 0.93 + shake,
+      viewX * 0.93 + shift(distance - 7) + shake,
       3.05 + shake,
       camera.aspect < 0.8 ? 8.4 : 7,
     );
@@ -505,7 +561,7 @@ function init(r, cfg) {
       ((cfg.reduced ? 62 : 56 + driver.v * 0.095 + (driver.boost ? 9 : 0)) -
         camera.fov) *
       k;
-    camera.lookAt(viewX * 0.84, 1.05, -10);
+    camera.lookAt(viewX * 0.84 + shift(distance + 10), 1.05, -10);
     camera.updateProjectionMatrix();
     if (!cfg.reduced && quality !== "Low" && scale >= 0.8 && driver.v > 50) {
       blur ??= speedBlur();

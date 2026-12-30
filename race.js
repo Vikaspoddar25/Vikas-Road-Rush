@@ -1,7 +1,9 @@
 export const length = 2800,
   lanes = [-6, -2, 2, 6];
+export const bend = (d, track) => Math.sin(d * 0.014 + track * 2);
 export function traffic(t) {
   return Array.from({ length: 36 }, (_, i) => ({
+    id: i,
     x: lanes[(i * 7 + Math.floor(i / 4)) % 4] + 0.45 * Math.sin(t + i),
     d: 100 + 76 * i + t * (19 + ((i * 13) % 15)),
   }));
@@ -39,10 +41,16 @@ export function join(r, token, name, car, now) {
 }
 function start(r, now) {
   r.phase = "race";
+  r.field = r.players.length;
+  r.finished = 0;
+  r.shots = [];
+  r.cleared = [];
+  r.bursts = [];
   r.start = now + 3000;
   r.last = r.start;
   r.players.forEach((p, i) =>
     Object.assign(p, {
+      id: i,
       x: lanes[i % 4],
       d: i < 4 ? 0 : -7,
       v: 0,
@@ -51,6 +59,11 @@ function start(r, now) {
       hit: 0,
       finish: 0,
       ready: false,
+      place: 0,
+      hits: 0,
+      cool: 0,
+      damage: 0,
+      fired: 0,
       keys: 0,
     }),
   );
@@ -77,7 +90,44 @@ export function act(r, token, m, now) {
       start(r, now);
     }
   }
-  if (Number.isInteger(m.keys) && m.keys >= 0 && m.keys <= 31) p.keys = m.keys;
+  if (Number.isInteger(m.keys) && m.keys >= 0 && m.keys <= 127) p.keys = m.keys;
+}
+function combat(r, t, dt, cars) {
+  r.bursts = r.bursts.filter((b) => b.end > t);
+  r.shots = r.shots.filter((s) => {
+    const owner = r.players.find((p) => p.id === s.owner);
+    if (!owner || t > s.until) return false;
+    if (s.rocket) {
+      const target = r.players
+        .filter(
+          (p) =>
+            p !== owner &&
+            !p.finish &&
+            p.d > s.d &&
+            p.d - s.d < 110 &&
+            Math.abs(p.x - s.x) < 6,
+        )
+        .sort((a, b) => a.d - b.d)[0];
+      if (target) s.x += Math.max(-dt * 18, Math.min(dt * 18, target.x - s.x));
+    }
+    const previous = s.d;
+    s.d += dt * (s.rocket ? 146 : 198);
+    const touches = (p) =>
+      p.d >= previous - 1.7 &&
+      p.d <= s.d + 1.7 &&
+      Math.abs(s.x - p.x) < (s.rocket ? 1.6 : 1.15);
+    const rival = r.players.find((p) => p !== owner && !p.finish && touches(p));
+    const car = cars.find((c) => !r.cleared.includes(c.id) && touches(c));
+    if (!rival && !car) return true;
+    if (rival) {
+      if (rival.damage > t) return false;
+      rival.v *= s.rocket ? 0.52 : 0.78;
+      rival.damage = t + 0.85;
+    } else r.cleared.push(car.id);
+    owner.hits++;
+    r.bursts.push({ x: s.x, d: s.d, end: t + 0.38 });
+    return false;
+  });
 }
 export function advance(r, now) {
   r.players = r.players.filter((p) => now - p.seen < 25000);
@@ -90,9 +140,24 @@ export function advance(r, now) {
     r.last += dt * 1000;
     const t = (r.last - r.start) / 1000,
       cars = traffic(t);
+    combat(r, t, dt, cars);
     for (const p of r.players) {
       if (p.finish) continue;
       const k = r.last - p.seen > 1000 ? 0 : p.keys;
+      if (k & 96 && t >= p.cool) {
+        const rocket = !!(k & 64);
+        r.shots.push({
+          x: p.x,
+          d: p.d + 2.4,
+          owner: p.id,
+          rocket,
+          until: t + (rocket ? 1.45 : 0.85),
+        });
+        p.cool = t + (rocket ? 3.5 : 0.55);
+        p.fired = t;
+      }
+      // The outside force scales with the square of the speed.
+      p.x += dt * bend(p.d, r.track) * p.v * p.v * 0.00024;
       p.boost = !!(k & 16) && p.n > 1 && p.v > 5;
       p.n = Math.min(
         100,
@@ -125,7 +190,10 @@ export function advance(r, now) {
       if (
         t > p.hit &&
         cars.some(
-          (c) => Math.abs(p.x - c.x) < 1.85 && Math.abs(p.d - c.d) < 4.2,
+          (c) =>
+            !r.cleared.includes(c.id) &&
+            Math.abs(p.x - c.x) < 1.85 &&
+            Math.abs(p.d - c.d) < 4.2,
         )
       ) {
         p.v *= 0.48;
@@ -145,6 +213,10 @@ export function advance(r, now) {
           q.hit = p.hit = t + 0.8;
         }
     }
+    for (const p of r.players
+      .filter((p) => p.finish && !p.place)
+      .sort((a, b) => a.finish - b.finish))
+      p.place = ++r.finished;
     if (t >= 120 || r.players.every((p) => p.finish)) {
       r.phase = "results";
       break;

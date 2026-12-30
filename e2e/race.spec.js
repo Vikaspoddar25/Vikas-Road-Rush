@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 test("independent drivers agree on final standings", async ({ browser }) => {
+  test.setTimeout(220000);
   const a = await browser.newPage(),
     b = await browser.newPage({ viewport: { width: 390, height: 844 } });
   for (const [page, name] of [
@@ -41,8 +42,10 @@ test("independent drivers agree on final standings", async ({ browser }) => {
   await a.click("#start");
   for (const p of [a, b]) {
     await p.waitForSelector("canvas");
-    if (p === a) await p.keyboard.down("w");
-    else {
+    if (p === a) {
+      await p.keyboard.down("w");
+      await p.keyboard.down("f");
+    } else {
       const gas = await p.locator('[data-key="1"]').boundingBox();
       await p.mouse.move(gas.x + 20, gas.y + 20);
       await p.mouse.down();
@@ -60,4 +63,60 @@ test("independent drivers agree on final standings", async ({ browser }) => {
   expect(await results(a)).toHaveLength(2);
   expect(await results(a)).toEqual(await results(b));
   console.log(await results(a));
+  if (process.env.SITES_TEST === "worker") return;
+  const winner = (
+    await a.locator("article .row").first().textContent()
+  ).includes("Nova")
+    ? a
+    : b;
+  const name = winner === a ? "Nova" : "Comet";
+  const best = (await results(a))[0];
+  for (const p of [a, b]) {
+    await p.click("#back");
+    await p.click("#records");
+    await p.waitForSelector("#course");
+    await p.selectOption("#sort", { label: "Most wins" });
+    await expect(p.locator(".mine")).toContainText(p === a ? "Nova" : "Comet");
+  }
+  await winner.screenshot({ path: "shots/board.jpg" });
+  await winner.click("[data-tab=Sync]");
+  await winner.click("#reveal");
+  const key = await winner.inputValue("#myKey");
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  await phone.goto("/");
+  await phone.waitForSelector("#audio svg");
+  await phone.click("#records");
+  await phone.click("[data-tab=Sync]");
+  await phone.fill("#restoreKey", key);
+  await phone.click("#restore");
+  await expect(phone.locator("#profileName")).toHaveText(name, {
+    timeout: 15000,
+  });
+  await expect(phone.locator(".stats strong").nth(1)).toHaveText("1");
+  await expect(phone.locator("#panel")).toContainText(best);
+  await phone.screenshot({ path: "shots/restored.jpg" });
+  await phone.reload();
+  await phone.waitForSelector("#audio svg");
+  await phone.click("#records");
+  await phone.click("[data-tab=History]");
+  await expect(phone.locator(".result")).toContainText("WIN", {
+    timeout: 15000,
+  });
+  await expect(phone.locator(".result")).toContainText(best);
+  console.log(
+    "Profile recovered on mobile with matching win, history and best",
+    best,
+  );
+  for (const p of [a, b]) {
+    await p.click("[data-tab=Sync]");
+    p.once("dialog", (d) => d.accept());
+    await p.click("#erase");
+    await expect(p.locator("#notice")).toContainText("Profile deleted", {
+      timeout: 10000,
+    });
+  }
 });

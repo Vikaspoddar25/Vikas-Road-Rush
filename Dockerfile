@@ -10,7 +10,8 @@ COPY --from=build /app/node_modules/ws node_modules/ws
 COPY --from=build /app/dist/client dist/client
 COPY package.json race.js ./
 COPY server server
-USER node
+RUN mkdir -p /data && chown node:node /data /app
 ENV PORT=3000
 EXPOSE 3000
+ENV RUSH_DATA=/data
 CMD ["node","server/index.js"]

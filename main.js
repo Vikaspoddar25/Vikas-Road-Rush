@@ -51,7 +51,8 @@ const cfg = {
 const tracks = ["Sunset Coast", "Neon City", "Desert Pass"],
   cars = ["Vortex GT", "Apex RS", "Ion R"],
   colors = ["#ff671a", "#1ae4ff", "#c38cff"];
-let state,
+let lastShot = 0,
+  state,
   connection,
   keys = 0,
   audio,
@@ -137,6 +138,7 @@ function reset() {
   keys = 0;
   sessionStorage.removeItem("race");
   dialog.close();
+  article.replaceChildren();
   $("game").hidden = true;
   $("home").hidden = false;
   stop();
@@ -184,20 +186,251 @@ $("garage").onclick = () => {
       }),
   );
 };
-$("records").onclick = () =>
+const hosted =
+  location.origin === "https://vikas-road-rush.vikas-poddar-0987.chatgpt.site";
+const http = !hosted && document.documentElement.dataset.sites;
+const endpoint = hosted
+  ? "wss://vikas-road-rush-production.up.railway.app/ws"
+  : (location.protocol === "https:" ? "wss://" : "ws://") +
+    location.host +
+    "/ws";
+localStorage.rushKey ??= crypto.randomUUID().replaceAll("-", "");
+let currentTab = "Global",
+  filterTrack = -1,
+  byWins = false,
+  page = 0,
+  requestId = 0;
+function account(action = "profile", key = localStorage.rushKey) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(endpoint);
+    const timer = setTimeout(() => ws.close(), 9000);
+    ws.onopen = () =>
+      ws.send(
+        JSON.stringify({
+          action,
+          key,
+          confirm: action === "erase",
+          name: cfg.name,
+          track: filterTrack,
+          byWins,
+          page,
+        }),
+      );
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.error) reject(Error("Unable to load profile"));
+      else resolve(m);
+      ws.close();
+    };
+    ws.onclose = () => {
+      clearTimeout(timer);
+      reject(Error("Profile server unavailable"));
+    };
+  });
+}
+const formatTime = (t) => (t ? t.toFixed(3) + " s" : "—");
+const stat = (label, value) =>
+  "<div><strong>" + value + "</strong><small>" + label + "</small></div>";
+const tabs = ["Global", "Profile", "History", "Sync"];
+async function records(tab = "Global") {
+  currentTab = tab;
+  const id = ++requestId;
   modal(
-    "Personal bests",
-    tracks
-      .map(
-        (n, i) =>
-          "<div class=row>" +
-          n +
-          "<span>" +
-          (cfg.best[i] ? cfg.best[i].toFixed(3) + " s" : "—") +
-          "</span></div>",
-      )
-      .join("") + "<p>Fastest finishes on this device.</p>",
+    "Leaderboard",
+    "<div class=tabs>" +
+      tabs
+        .map(
+          (t) =>
+            '<button data-tab="' +
+            t +
+            '" class="' +
+            (t === tab ? "selected" : "") +
+            '">' +
+            t +
+            "</button>",
+        )
+        .join("") +
+      "</div><div id=panel role=status>Loading…</div>",
   );
+  for (const b of article.querySelectorAll("[data-tab]"))
+    b.onclick = () => {
+      page = 0;
+      records(b.dataset.tab);
+    };
+  const panel = $("panel");
+  if (http) {
+    panel.textContent = "Profiles require the Node service.";
+    return;
+  }
+  try {
+    let data = await account();
+    if (data.missing) data = await account("save");
+    if (!dialog.open || id !== requestId || !panel.isConnected) return;
+    const { name, stats, best, history, board } = data;
+    cfg.name = name;
+    save();
+    if (tab === "Global") {
+      panel.innerHTML =
+        '<div class=filters><select aria-label="Track" id=course>' +
+        ["All tracks", ...tracks]
+          .map((v, i) => '<option value="' + (i - 1) + '">' + v + "</option>")
+          .join("") +
+        '</select><select id=sort aria-label="Rank by"><option>Fastest</option><option>Most wins</option></select></div><div class="line heading"><span>#</span><span>Driver</span><span>Wins</span><span>Best</span></div>' +
+        board
+          .map(
+            (p, i) =>
+              '<div class="line ' +
+              (p.mine ? "mine" : "") +
+              '"><span>' +
+              (i + 1) +
+              "</span><span>" +
+              p.name +
+              (p.mine ? " · You" : "") +
+              "</span><span>" +
+              p.wins +
+              "</span><span>" +
+              formatTime(p.best) +
+              "</span></div>",
+          )
+          .join("") +
+        (board.length
+          ? "<p>Top 25 drivers · Multiplayer wins only</p>"
+          : "<p>No finishes yet. Set the first time!</p>");
+      $("course").value = filterTrack;
+      $("sort").selectedIndex = Number(byWins);
+      $("course").onchange = () => {
+        filterTrack = +$("course").value;
+        records();
+      };
+      $("sort").onchange = () => {
+        byWins = !!$("sort").selectedIndex;
+        records();
+      };
+    } else if (tab === "Profile") {
+      panel.innerHTML =
+        "<h3 id=profileName>" +
+        name +
+        "</h3><div class=stats>" +
+        stat("Races", stats.races) +
+        stat("Wins", stats.wins) +
+        stat("Hits", stats.hits) +
+        "</div><small>Personal bests</small>" +
+        tracks
+          .map(
+            (n, i) =>
+              "<div class=row>" +
+              n +
+              "<span>" +
+              formatTime(best.find((b) => b.track === i)?.best) +
+              "</span></div>",
+          )
+          .join("") +
+        "<p>Change your name in Settings. Use Sync to bring this profile to another device.</p>";
+    } else if (tab === "History") {
+      panel.innerHTML =
+        history
+          .map(
+            (h) =>
+              '<div class="row result"><div>' +
+              tracks[h.track] +
+              " · " +
+              h.mode +
+              "<br><small>" +
+              new Date(h.stamp).toLocaleDateString() +
+              " · " +
+              cars[h.car] +
+              " · " +
+              h.hits +
+              " hits</small></div><div>" +
+              (h.win
+                ? "WIN"
+                : h.place
+                  ? h.field === 1
+                    ? "Solo"
+                    : "#" + h.place + " / " + h.field
+                  : "DNF") +
+              "<br>" +
+              formatTime(h.time) +
+              "</div></div>",
+          )
+          .join("") +
+        (history.length ? "" : "<p>Finish a race to see your history.</p>") +
+        "<div class=tabs><button id=older " +
+        ((page + 1) * 10 >= stats.races ? "disabled" : "") +
+        ">Older</button><button id=newer " +
+        (!page ? "disabled" : "") +
+        ">Newer</button></div>";
+      $("older").onclick = () => {
+        page++;
+        records(tab);
+      };
+      $("newer").onclick = () => {
+        page--;
+        records(tab);
+      };
+    } else {
+      panel.innerHTML =
+        '<h3>Play on another device</h3><p>Keep this key private. Anyone with it can use your profile. Save it before switching profiles or clearing browser data.</p><button id=reveal>Show my recovery key</button><div id=secret hidden><input id=myKey readonly aria-label="Your recovery key"><button id=copy>Copy key</button></div><label>Load another profile<input type=password autocomplete=off id=restoreKey placeholder="Paste recovery key"></label><p>Switching replaces the profile on this device. Race histories stay separate.</p><button id=restore class=primary>Load profile</button><p id=syncError></p><button id=erase>Delete current profile</button>';
+      $("reveal").onclick = () => {
+        $("secret").hidden = false;
+        $("myKey").value = localStorage.rushKey;
+        $("reveal").remove();
+      };
+      $("copy").onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(localStorage.rushKey);
+          $("copy").textContent = "Copied";
+        } catch {
+          $("myKey").select();
+        }
+      };
+      $("erase").onclick = async () => {
+        if (
+          !confirm(
+            "Permanently delete this profile, all race history and leaderboard entries? This cannot be undone.",
+          )
+        )
+          return;
+        try {
+          if ((await account("erase")).deleted) {
+            localStorage.rushKey = crypto.randomUUID().replaceAll("-", "");
+            cfg.best = [];
+            cfg.name = "Driver " + Math.floor(100 + Math.random() * 900);
+            save();
+            reset();
+            notify("Profile deleted");
+          }
+        } catch {
+          $("syncError").textContent =
+            "Leave active races before deleting your profile.";
+        }
+      };
+      $("restore").onclick = async () => {
+        const key = $("restoreKey").value.trim().toLowerCase();
+        try {
+          if (!/^[a-f0-9]{32}$/.test(key)) throw Error("Enter a valid key.");
+          const found = await account("profile", key);
+          if (found.missing)
+            throw Error("Unknown key. Check the original device.");
+          if (!panel.isConnected || !dialog.open) return;
+          localStorage.rushKey = key;
+          cfg.name = found.name;
+          cfg.best = [];
+          save();
+          records("Profile");
+        } catch (e) {
+          if ($("syncError")) $("syncError").textContent = e.message;
+        }
+      };
+    }
+  } catch (e) {
+    panel.textContent = e.message;
+  }
+}
+$("records").onclick = () => {
+  page = 0;
+  records();
+};
 $("controls").onclick = () =>
   modal(
     "Controls",
@@ -206,13 +439,15 @@ $("controls").onclick = () =>
       "Steer|A D / ← →",
       "Brake|S / ↓",
       "Nitro|Space / Shift",
+      "Pulse cannon|F",
+      "Homing rocket|R",
       "Leave race|Esc",
     ]
       .map(
         (s) => "<div class=row>" + s.replace("|", "<span>") + "</span></div>",
       )
       .join("") +
-      "<p>On touchscreens, hold Gas and steer with ◀ ▶. Avoid traffic and guardrails. Nitro refills while released.</p>",
+      "<p>On touchscreens, hold Gas and steer with ◀ ▶. Steer into bends. Hold Pulse or Rocket to clear traffic and slow rivals ahead. Rockets track nearby rivals and take longer to reload. Nitro refills while released.</p>",
   );
 $("settings").onclick = () => {
   modal(
@@ -237,6 +472,10 @@ $("settings").onclick = () => {
       sound: $("music").checked,
     });
     save();
+    if (!http)
+      account("save").catch(() =>
+        notify("Profile sync failed. Try saving again."),
+      );
     dialog.close();
   };
 };
@@ -262,15 +501,12 @@ function connect(mode, code, session) {
       code,
       track: cfg.track,
       name: cfg.name,
+      key: localStorage.rushKey,
       car: cfg.car,
     },
     ws,
     action = "",
     delay = 0;
-  const hosted =
-    location.origin ===
-    "https://vikas-road-rush.vikas-poddar-0987.chatgpt.site";
-  const http = !hosted && document.documentElement.dataset.sites;
   const c = (connection = {
     send(a) {
       if (a) action = a;
@@ -318,13 +554,7 @@ function connect(mode, code, session) {
   }
   function open() {
     if (connection !== c) return;
-    ws = new WebSocket(
-      hosted
-        ? "wss://vikas-road-rush-production.up.railway.app/ws"
-        : (location.protocol === "https:" ? "wss://" : "ws://") +
-            location.host +
-            "/ws",
-    );
+    ws = new WebSocket(endpoint);
     ws.onopen = () => ws.send(JSON.stringify(initial));
     ws.onmessage = (e) => receive(JSON.parse(e.data));
     ws.onclose = () => {
@@ -460,6 +690,34 @@ function display() {
   $("distance").textContent = Math.max(0, Math.floor(p.d)) + " / 2800 M";
   $("speed").textContent = Math.round(p.v * 3.6);
   $("charge").style.setProperty("--n", p.n + "%");
+  const delay = Math.max(0, p.cool - r.time);
+  $("weapons").textContent =
+    p.damage > r.time && r.time > 0
+      ? "HIT!"
+      : (delay > 0 && r.time > 0
+          ? "Reload " + delay.toFixed(1) + "s"
+          : "F · Pulse   /   R · Rocket") +
+        "   ·   " +
+        p.hits +
+        " hits";
+  $("game").classList.toggle(
+    "damage",
+    p.damage > r.time && r.time > 0 && !cfg.reduced,
+  );
+  if (p.fired && p.fired !== lastShot && cfg.sound && audio) {
+    const osc = audio.createOscillator(),
+      env = audio.createGain(),
+      t = audio.currentTime;
+    osc.frequency.setValueAtTime(780, t);
+    osc.frequency.exponentialRampToValueAtTime(55, t + 0.17);
+    env.gain.setValueAtTime(0.09, t);
+    env.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+    osc.connect(env);
+    env.connect(audio.destination);
+    osc.start();
+    osc.stop(t + 0.2);
+  }
+  lastShot = p.fired;
   engine(p);
   try {
     render(r, p, cfg);
@@ -472,6 +730,8 @@ function display() {
 const map = {
   ArrowUp: 1,
   KeyW: 1,
+  KeyF: 32,
+  KeyR: 64,
   ArrowDown: 2,
   KeyS: 2,
   ArrowLeft: 4,

@@ -7,6 +7,12 @@ permissions:
   contents: read
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [server, worker, simulation]
+    env:
+      SITES_TEST: ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -18,13 +24,16 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run build
-      - run: npm test
-      - run: npx playwright install --with-deps chromium
-      - run: npx playwright test
+      - if: matrix.target == 'simulation'
+        run: npm test
+      - if: matrix.target != 'simulation'
+        run: npx playwright install --with-deps chromium
+      - if: matrix.target != 'simulation'
+        run: npx playwright test
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.target != 'simulation'
         with:
-          name: browser-checks
+          name: browser-checks-${{ matrix.target }}
           path: shots/
   deploy:
     needs: test

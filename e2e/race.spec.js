@@ -25,7 +25,12 @@ test("independent drivers agree on final standings", async ({ browser }) => {
   await a.click("#start");
   for (const p of [a, b]) {
     await p.waitForSelector("canvas");
-    await p.keyboard.down("w");
+    if (p === a) await p.keyboard.down("w");
+    else {
+      const gas = await p.locator('[data-key="1"]').boundingBox();
+      await p.mouse.move(gas.x + 20, gas.y + 20);
+      await p.mouse.down();
+    }
   }
   await a.waitForTimeout(7000);
   await a.screenshot({ path: "shots/race.jpg" });
@@ -36,6 +41,7 @@ test("independent drivers agree on final standings", async ({ browser }) => {
     await expect(p.locator("article")).not.toContainText("DNF");
   }
   const results = (p) => p.locator("article .row span").allTextContents();
+  expect(await results(a)).toHaveLength(2);
   expect(await results(a)).toEqual(await results(b));
   console.log(await results(a));
 });

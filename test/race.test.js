@@ -24,7 +24,9 @@ test("capacity, names, forged inputs, countdown, privacy and authoritative colli
   advance(r, 3025);
   assert(p.v < 40);
 });
-test("Sites SQL queue and token isolation", async () => {
+test("Sites SQL matchmaking, token isolation and full race", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync("drizzle/0000_rooms.sql", "utf8"));
   const db = {
@@ -54,6 +56,20 @@ test("Sites SQL queue and token isolation", async () => {
     action: "start",
   });
   assert.equal(c.phase, "race");
+  let x, y;
+  for (let tick = 0; tick < 650; tick++) {
+    now += 125;
+    [x, y] = await Promise.all(
+      [a, b].map((p) =>
+        requestRoom(db, { code: p.code, token: p.token, keys: 1 }),
+      ),
+    );
+    if (x.phase === "results" && y.phase === "results") break;
+  }
+  assert.equal(x.phase, "results");
+  assert.deepEqual(x.players, y.players);
+  assert(x.players.every((p) => p.finish && p.d === 2800));
+  sqlite.close();
 });
 test(
   "two WebSocket clients join, reconnect, finish and rematch",
@@ -65,7 +81,12 @@ test(
       stdio: "inherit",
     });
     t.after(() => proc.kill());
-    await wait(550);
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        if ((await fetch("http://127.0.0.1:" + port + "/api/health")).ok) break;
+      } catch {}
+      await wait(100);
+    }
     const url = "ws://127.0.0.1:" + port + "/ws";
     const bad = new WebSocket(url, { origin: "https://invalid.example" });
     await new Promise((resolve) => bad.on("error", resolve));

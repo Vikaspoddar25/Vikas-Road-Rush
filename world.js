@@ -3,7 +3,8 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { traffic } from "./race.js";
 const paint = ["#ff5906", "#01c6fc", "#923fff"];
-let renderer,
+let blur,
+  renderer,
   loop,
   snapshot,
   scene,
@@ -165,6 +166,45 @@ function vehicle(color, model, detail) {
   shadow.rotation.x = -Math.PI / 2;
   shadow.name = "shadow";
   return batch(g);
+}
+// Keep the chase car and the HUD crisp while scenery smears away from the vanishing point.
+function speedBlur() {
+  const target = new T.WebGLRenderTarget(1, 1, { type: T.UnsignedByteType });
+  const screen = new T.Scene(),
+    lens = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const shader = new T.ShaderMaterial({
+    uniforms: { frame: { value: target.texture }, amount: { value: 0 } },
+    vertexShader: `varying vec2 st;
+ void main(){st=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+    fragmentShader: `uniform sampler2D frame;
+ uniform float amount;
+ varying vec2 st;
+ void main(){
+ vec2 ray=st-vec2(.5,.59);
+ float edge=smoothstep(.13,.45,abs(ray.x));
+ vec2 stepUV=ray*amount*edge;
+ vec4 color=vec4(0.);
+ for(int j=0;j<6;j++) color+=texture2D(frame,st-stepUV*float(j));
+ gl_FragColor=color/6.;
+ #include <colorspace_fragment>
+ }`,
+  });
+  const quad = mesh(screen, new T.PlaneGeometry(2, 2), shader);
+  return {
+    draw(amount) {
+      target.setSize(renderer.domElement.width, renderer.domElement.height);
+      shader.uniforms.amount.value = amount;
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      renderer.render(screen, lens);
+    },
+    dispose() {
+      target.dispose();
+      shader.dispose();
+      quad.geometry.dispose();
+    },
+  };
 }
 function init(r, cfg) {
   renderer ??= new T.WebGLRenderer({
@@ -467,7 +507,10 @@ function init(r, cfg) {
       k;
     camera.lookAt(viewX * 0.84, 1.05, -10);
     camera.updateProjectionMatrix();
-    renderer.render(scene, camera);
+    if (!cfg.reduced && quality !== "Low" && scale >= 0.8 && driver.v > 50) {
+      blur ??= speedBlur();
+      blur.draw((driver.v - 50) * 0.00017 + (driver.boost ? 0.009 : 0));
+    } else renderer.render(scene, camera);
     loop = requestAnimationFrame(frame);
   }
   frame(prev);
@@ -483,6 +526,8 @@ export function stop() {
   if (!loop) return;
   cancelAnimationFrame(loop);
   loop = null;
+  blur?.dispose();
+  blur = null;
   scene.background.dispose();
   scene.traverse((o) => {
     o.geometry?.dispose();
